@@ -101,6 +101,20 @@ export default function LogsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Contacts export: one row per person with their interaction count */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs text-muted">
+          Download everyone who interacted, with how many times. More than 5 = very active.
+        </p>
+        <a
+          href="/api/contacts/export"
+          download
+          className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs font-medium bg-accent/15 text-accent border border-accent/20 hover:bg-accent/25 transition-all"
+        >
+          Download contacts (Excel)
+        </a>
+      </div>
+
       {/* Filters */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="flex flex-wrap gap-2">
