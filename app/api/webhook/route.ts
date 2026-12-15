@@ -5,6 +5,8 @@ import {
   verifyWebhookSignature,
 } from "@/lib/meta/webhook";
 import { processInstagramWebhook } from "@/lib/queue/process-webhook";
+import { isFacebookPagePayload } from "@/lib/facebook/webhook";
+import { processFacebookWebhook } from "@/lib/facebook/process";
 
 
 export async function GET(request: NextRequest) {
@@ -59,6 +61,29 @@ export async function POST(request: NextRequest) {
       { success: false, error: "Invalid JSON" },
       { status: 400 }
     );
+  }
+
+  // BTTB fork: Facebook Page comments and Messenger messages.
+  if (isFacebookPagePayload(payload)) {
+    await prisma.webhookEvent
+      .create({ data: { object: "page", payload: payload as object, status: "PENDING" } })
+      .catch(() => {});
+    try {
+      await processFacebookWebhook(payload);
+      return NextResponse.json({ success: true });
+    } catch (error) {
+      await prisma.operationalEvent
+        .create({
+          data: {
+            source: "SYSTEM",
+            level: "WARNING",
+            message: "Facebook webhook processing failed",
+            payload: { error: error instanceof Error ? error.message : String(error) },
+          },
+        })
+        .catch(() => {});
+      return NextResponse.json({ success: false, error: "Webhook processing failed" }, { status: 500 });
+    }
   }
 
   try {
