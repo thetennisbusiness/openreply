@@ -13,6 +13,7 @@ This fork runs the @behindthetennisbusiness Instagram DMs.
 | 8068191 | lib/meta/client.ts | Accounts subscribe to messaging_postbacks and messaging_seen (button taps). |
 | 36c4bc7 | lib/queue/dm-worker.ts | Welcome campaigns without a link send the follow-up only when the person replies. |
 | 323388b | lib/queue/dm-worker.ts | Link DM can hold two texts split by a line [AFTER FOLLOW]: the top text goes to people who already follow, the bottom text to people who just tapped the follow prompt button. |
+| b8edc40 | lib/queue/dm-worker.ts | Fix: the [AFTER FOLLOW] text only goes after the "I'm following" tap (not after "Send it to me"). Follow prompt can hold two texts split by a line [STILL NOT FOLLOWING]: the top text is the first ask, the bottom text goes out when the re-checks (20 s + 40 s) still find no follow. |
 
 ## Rules
 - Never commit secrets (.env files stay out of GitHub).
