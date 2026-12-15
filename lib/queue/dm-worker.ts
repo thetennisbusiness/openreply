@@ -1448,6 +1448,65 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
 }
 
 /**
+ * Welcome campaigns without a link (BTTB fork): the follow-up goes out only
+ * when the person writes back, about 30 seconds later, once per person.
+ * Returns the campaigns this sender is already talking to, so a reply is not
+ * answered with the welcome again.
+ */
+async function handleWelcomeReply(data: ProcessMessageJob): Promise<Set<string>> {
+  const inConversation = new Set<string>();
+  const automations = await prisma.automation.findMany({
+    where: {
+      ...connectionScope(data),
+      isActive: true,
+      followUpEnabled: true,
+      instagramAccount: { instagramId: data.instagramAccountId },
+      trackedLinks: { none: {} },
+    },
+    select: { id: true, followUpMessage: true, followUpDelayMinutes: true, instagramAccountId: true },
+  });
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  for (const automation of automations) {
+    if (!automation.followUpMessage?.trim()) continue;
+    const earlier = await prisma.dmLog.findFirst({
+      where: {
+        automationId: automation.id,
+        commenterId: data.senderId,
+        status: "SENT",
+        createdAt: { gte: since },
+        NOT: { commentId: "dm:" + data.messageId },
+      },
+      select: { id: true },
+    });
+    if (!earlier) continue;
+    inConversation.add(automation.id);
+    const first = await getRedisConnection().set(
+      "welcome_reply_followup:" + automation.id + ":" + data.senderId,
+      "1",
+      "EX",
+      30 * 24 * 60 * 60,
+      "NX"
+    );
+    if (first !== "OK") continue;
+    await getDMQueue().add(
+      FOLLOWUP_JOB_NAME,
+      {
+        instagramAccountId: data.instagramAccountId,
+        accountConnectionId: automation.instagramAccountId,
+        userId: data.senderId,
+        automationId: automation.id,
+        commenterName: null,
+      },
+      {
+        delay: Math.max(30000, (automation.followUpDelayMinutes ?? 0) * 60000),
+        jobId: "followup_reply_" + automation.id + "_" + data.senderId,
+      }
+    );
+  }
+  return inConversation;
+}
+
+/**
  * Reply to an inbound DM whose text matches a campaign's keywords.
  *
  * The user has messaged us, so the conversation is already open: this path
@@ -1457,6 +1516,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
  */
 async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
+  const inConversation = await handleWelcomeReply(job.data);
 
   const automations = await prisma.automation.findMany({
     where: {
@@ -1488,6 +1548,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         );
 
     if (!matchResult.matched) continue;
+    if (inConversation.has(automation.id)) continue;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -1643,7 +1704,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         // The link has been delivered, so the appreciation follow-up applies
         // here exactly as it does after a button tap. Not scheduled behind the
         // follow prompt — no link went out yet in that branch.
-        if (automation.followUpEnabled && automation.followUpMessage?.trim()) {
+        if (automation.trackedLinks.length > 0 && automation.followUpEnabled && automation.followUpMessage?.trim()) {
           await getDMQueue().add(
             FOLLOWUP_JOB_NAME,
             {
