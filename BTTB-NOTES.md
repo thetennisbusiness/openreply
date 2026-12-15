@@ -14,7 +14,9 @@ This fork runs the @behindthetennisbusiness Instagram DMs.
 | 36c4bc7 | lib/queue/dm-worker.ts | Welcome campaigns without a link send the follow-up only when the person replies. |
 | 323388b | lib/queue/dm-worker.ts | Link DM can hold two texts split by a line [AFTER FOLLOW]: the top text goes to people who already follow, the bottom text to people who just tapped the follow prompt button. |
 | b8edc40 | lib/queue/dm-worker.ts | Fix: the [AFTER FOLLOW] text only goes after the "I'm following" tap (not after "Send it to me"). Follow prompt can hold two texts split by a line [STILL NOT FOLLOWING]: the top text is the first ask, the bottom text goes out when the re-checks (20 s + 40 s) still find no follow. |
+| 2743270, a30e7f8 | app/api/cron/health-alert/route.ts, vercel.json | Daily check (13:00 UTC = 8 AM ET): if the database, Redis, worker or queue fails, an alert email goes to the panel email. First healthy run sends a one-time "alerts are on" email. |
+| a7a79d1, 1484cdf, 253d893, 1fd4d32 | lib/contacts/activity.ts, app/api/contacts/export/route.ts, __tests__/contacts-activity.test.ts, app/(dashboard)/logs/page.tsx | "Download contacts (Excel)" button on DM Logs: CSV with one row per person, counts of comments, DMs they sent, button taps and link clicks; more than 5 = Very active. Built from stored webhooks + DM logs + tracked link clicks. |
 
 ## Rules
 - Never commit secrets (.env files stay out of GitHub).
-- Every code change: type check and dm-worker tests pass before committing.
+- Every code change: type check and tests (dm-worker, contacts-activity) pass before committing.
