@@ -221,6 +221,9 @@ model Automation {
   publicReplyEnabled Boolean @default(false)
   publicReplyMessage String?
   publicReplyMessages String[] @default([])
+  // BTTB fork: Messenger text for the same keywords on the Facebook Page.
+  // NULL or empty keeps the campaign Instagram-only.
+  facebookMessage String?
   isActive       Boolean @default(true)
   wholeWordMatch Boolean @default(true)
   reportShareSlug    String? @unique
