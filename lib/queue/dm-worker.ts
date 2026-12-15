@@ -220,6 +220,18 @@ export function pickRevealMessage(message: string, afterFollowTap: boolean): str
   return (afterFollowTap ? parts.slice(1).join("\n") : parts[0]).trim();
 }
 
+// BTTB: the follow prompt can hold two versions, split by a line
+// [STILL NOT FOLLOWING]. Text above it is the first ask. Text below it goes out
+// when the person tapped "I'm following" but Instagram still says they don't
+// follow after the re-checks. No marker: one message.
+const STILL_NOT_FOLLOWING_MARKER = /^[ \t]*\[STILL NOT FOLLOWING\][ \t]*$/im;
+export function pickFollowPrompt(message: string | null, again: boolean): string | null {
+  if (!message) return message;
+  const parts = message.split(STILL_NOT_FOLLOWING_MARKER);
+  if (parts.length < 2) return message;
+  return (again ? parts.slice(1).join("\n") : parts[0]).trim();
+}
+
 type RevealAutomation = {
   dmMessage: string;
   linkButtonLabel: string | null;
@@ -774,7 +786,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       } else if (sendFollowPrompt) {
         const promptText = renderMessageWithoutLink({
           message:
-            automation.followPromptMessage ||
+            pickFollowPrompt(automation.followPromptMessage, false) ||
             "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over",
           commenterName,
         });
@@ -1244,7 +1256,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
 
       const promptText = renderMessageWithoutLink({
         message:
-          automation.followPromptMessage ||
+          pickFollowPrompt(automation.followPromptMessage, !fromOpeningDm) ||
           "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over",
         commenterName,
       });
@@ -1307,7 +1319,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           userId: userId,
           commenterName: commenterName,
           context: "postback",
-          afterFollowTap: isFollowCheck,
+          afterFollowTap: isFollowCheck && !fromOpeningDm,
         }),
     });
     if (!delivered) {
@@ -1694,7 +1706,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       if (sendFollowPrompt) {
         const promptText = renderMessageWithoutLink({
           message:
-            automation.followPromptMessage ||
+            pickFollowPrompt(automation.followPromptMessage, false) ||
             "Almost there! Follow me and tap the button below to grab your link 💛",
           commenterName,
         });
