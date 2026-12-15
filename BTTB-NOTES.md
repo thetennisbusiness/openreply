@@ -1,11 +1,19 @@
 # BTTB fork notes
 
-This fork runs @behindthetennisbusiness DMs.
+This fork runs the @behindthetennisbusiness Instagram DMs.
 
-- Web app: Vercel deploys every commit to main.
+## How it deploys
+- Web app: Vercel deploys every commit to main (about 1 minute).
 - Worker (Oracle VM bttb-worker): cron runs ~/auto-update.sh every 2 minutes. When main has a new commit it pulls it, reinstalls packages only if package files or the Prisma schema changed, and restarts the worker with pm2. Log: ~/auto-update.log.
 
-Fork changes:
-- Follow gate never sends the link without a confirmed follow.
-- Accounts subscribe to messaging_postbacks and messaging_seen (button taps).
-- Welcome campaigns without a link send the follow-up only when the person replies.
+## Fork changes (keep them if upstream is ever merged)
+| Commit | File | Change |
+|---|---|---|
+| de093a7 | lib/queue/dm-worker.ts | Follow gate never sends the link without a confirmed follow. |
+| 8068191 | lib/meta/client.ts | Accounts subscribe to messaging_postbacks and messaging_seen (button taps). |
+| 36c4bc7 | lib/queue/dm-worker.ts | Welcome campaigns without a link send the follow-up only when the person replies. |
+| 323388b | lib/queue/dm-worker.ts | Link DM can hold two texts split by a line [AFTER FOLLOW]: the top text goes to people who already follow, the bottom text to people who just tapped the follow prompt button. |
+
+## Rules
+- Never commit secrets (.env files stay out of GitHub).
+- Every code change: type check and dm-worker tests pass before committing.
