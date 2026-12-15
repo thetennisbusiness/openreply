@@ -53,6 +53,7 @@ interface LoadedCampaign {
   publicReplyEnabled: boolean;
   publicReplyMessage: string | null;
   publicReplyMessages: string[];
+  facebookMessage?: string | null;
   isActive: boolean;
   instagramAccountId: string;
   trackedLinks?: { destinationUrl: string; label?: string | null }[];
@@ -165,6 +166,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
 
   const [publicReplyEnabled, setPublicReplyEnabled] = useState(false);
   const [publicReplyMessages, setPublicReplyMessages] = useState<string[]>([""]);
+  const [facebookMessage, setFacebookMessage] = useState("");
 
   const [openingDmEnabled, setOpeningDmEnabled] = useState(false);
   const [openingDmMessage, setOpeningDmMessage] = useState("");
@@ -293,6 +295,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         setFollowUpEnabled(c.followUpEnabled ?? false);
         setFollowUpMessage(c.followUpMessage ?? "");
         setFollowUpDelayMinutes(c.followUpDelayMinutes ?? 0);
+        setFacebookMessage(c.facebookMessage ?? "");
       })
       .catch(() => setNotFound(true))
       .finally(() => setLoading(false));
@@ -433,6 +436,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
       followUpEnabled,
       followUpMessage: followUpEnabled ? followUpMessage.trim() : "",
       followUpDelayMinutes: followUpEnabled ? followUpDelayMinutes : 0,
+      facebookMessage: facebookMessage.trim() || null,
       isActive: activeValue,
     };
 
@@ -990,6 +994,23 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                 </p>
               </div>
             )}
+          </div>
+        </Section>
+
+        {/* BTTB fork: the same keywords on the Facebook Page */}
+        <Section title="On Facebook">
+          <div className="space-y-2">
+            <textarea
+              value={facebookMessage}
+              onChange={(e) => setFacebookMessage(e.target.value)}
+              placeholder="Leave empty to keep this campaign on Instagram only"
+              rows={4}
+              maxLength={1000}
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none resize-none"
+            />
+            <p className="text-xs text-muted">
+              When someone comments one of the keywords on a Facebook Page post, they get the public reply above and this text in Messenger. Works for campaigns set to any post. {"{username}"} becomes their first name. Facebook can&apos;t check follows, so there is no follow step here.
+            </p>
           </div>
         </Section>
       </div>
