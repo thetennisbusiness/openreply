@@ -56,6 +56,8 @@ const createAutomationSchema = z
       .max(10)
       .optional()
       .default([]),
+    // BTTB fork: Messenger text for the Facebook Page. Empty = Instagram only.
+    facebookMessage: z.string().max(1000).optional().nullable(),
     // Empty string means "no tracked link"; a URL sets one.
     trackedDestinationUrl: z
       .union([z.string().url(), z.literal("")])
@@ -114,6 +116,7 @@ const updateAutomationSchema = z.object({
   publicReplyEnabled: z.boolean().optional(),
   publicReplyMessage: z.string().max(1000).optional().nullable(),
   publicReplyMessages: z.array(z.string().max(1000)).max(10).optional(),
+  facebookMessage: z.string().max(1000).optional().nullable(),
   isActive: z.boolean().optional(),
   wholeWordMatch: z.boolean().optional(),
   reportShareEnabled: z.boolean().optional(),
@@ -414,6 +417,7 @@ export async function POST(request: NextRequest) {
       publicReplyMessage: parsed.data.publicReplyEnabled
         ? publicReplyList[0] ?? parsed.data.publicReplyMessage ?? null
         : null,
+      facebookMessage: parsed.data.facebookMessage?.trim() || null,
       isActive: parsed.data.isActive,
       wholeWordMatch: parsed.data.wholeWordMatch,
       workspaceId,
@@ -536,6 +540,9 @@ export async function PATCH(request: NextRequest) {
       .filter(Boolean);
     automationData.publicReplyMessages = list;
     automationData.publicReplyMessage = list[0] ?? null;
+  }
+  if (automationData.facebookMessage !== undefined) {
+    automationData.facebookMessage = automationData.facebookMessage?.trim() || null;
   }
   if (automationData.publicReplyEnabled === false) {
     automationData.publicReplyMessages = [];
