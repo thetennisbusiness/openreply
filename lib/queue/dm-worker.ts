@@ -210,6 +210,16 @@ function buildInlineLinkFallback(
   return extraUrls.length > 0 ? `${base}\n${extraUrls.join("\n")}` : base;
 }
 
+// BTTB: the link message can hold two versions, split by a line [AFTER FOLLOW].
+// Text above it goes to people who already follow; text below it goes to
+// people who just tapped the follow prompt's button. No marker: one message.
+const AFTER_FOLLOW_MARKER = /^[ \t]*\[AFTER FOLLOW\][ \t]*$/im;
+export function pickRevealMessage(message: string, afterFollowTap: boolean): string {
+  const parts = message.split(AFTER_FOLLOW_MARKER);
+  if (parts.length < 2) return message;
+  return (afterFollowTap ? parts.slice(1).join("\n") : parts[0]).trim();
+}
+
 type RevealAutomation = {
   dmMessage: string;
   linkButtonLabel: string | null;
@@ -228,13 +238,16 @@ async function sendRevealDirectMessage({
   userId,
   commenterName,
   context,
+  afterFollowTap,
 }: {
   accessToken: InstagramContext;
   automation: RevealAutomation;
   userId: string;
   commenterName: string | null;
   context: string;
+  afterFollowTap?: boolean;
 }): Promise<void> {
+  automation = { ...automation, dmMessage: pickRevealMessage(automation.dmMessage, afterFollowTap === true) };
   if (automation.trackedLinks.length === 0) {
     await sendDirectMessage({
       context: accessToken,
@@ -1294,6 +1307,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           userId: userId,
           commenterName: commenterName,
           context: "postback",
+          afterFollowTap: isFollowCheck,
         }),
     });
     if (!delivered) {
