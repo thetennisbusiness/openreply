@@ -1,4 +1,11 @@
 import {
+  PDF_BUTTON_PREFIX,
+  processPdfFollowUp,
+  processPdfRequest,
+  processPdfResponse,
+} from "./pdf-delivery";
+import { BTTB_INSTAGRAM, PDF_PUBLIC_REPLIES } from "@/lib/campaigns/pdf-copy";
+import {
   classifySendError,
   hasLegacyUnconfirmedDelivery,
   isConfirmedSendRejection,
@@ -493,7 +500,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 
     const alreadyDmd = existingLog?.status === "SENT";
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
-    const needsDm = !alreadyDmd && !existingLog?.dmDeliveryUnconfirmed &&
+    const dedupedPdf = automation.pdfMode && existingLog?.status === "SKIPPED_DEDUP";
+    const needsDm = !alreadyDmd && !dedupedPdf && !existingLog?.dmDeliveryUnconfirmed &&
       (existingLog?.attempts ?? 0) < MAX_COMMENT_SEND_ATTEMPTS;
 
     // Skip only when there is genuinely nothing left to do. A comment whose DM
@@ -585,21 +593,28 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     // Public reply leg — decoupled from the DM and posted first so a DM failure
     // (e.g. a non-follower whose messaging is restricted) never suppresses it.
     // Idempotent across retries via publicReplySentAt.
-    const replyPool =
+    const replyPool = automation.pdfMode ? PDF_PUBLIC_REPLIES :
       automation.publicReplyMessages.length > 0
         ? automation.publicReplyMessages
         : automation.publicReplyMessage
           ? [automation.publicReplyMessage]
           : [];
     if (
-      automation.publicReplyEnabled &&
+      (automation.pdfMode || automation.publicReplyEnabled) &&
       replyPool.length > 0 &&
       !existingLog?.publicReplySentAt &&
       !existingLog?.publicReplyDeliveryUnconfirmed &&
       await claimCommentDelivery(automation.id, commentId, "public")
     ) {
       try {
-        const chosen = replyPool[Math.floor(Math.random() * replyPool.length)];
+        const index = automation.pdfMode
+          ? (await prisma.automation.update({
+              where: { id: automation.id },
+              data: { pdfPublicReplyCursor: { increment: 1 } },
+              select: { pdfPublicReplyCursor: true },
+            })).pdfPublicReplyCursor - 1
+          : Math.floor(Math.random() * replyPool.length);
+        const chosen = replyPool[index % replyPool.length];
         const publicReply = renderMessageWithTracking({
           message: chosen,
           commenterName,
@@ -740,7 +755,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     // status at comment time: confirmed followers get the link now, everyone
     // else gets the "follow me first" prompt (re-verified on tap).
     let sendFollowPrompt = false;
-    if (automation.requireFollow && !useOpeningDm) {
+    if (!automation.pdfMode && automation.requireFollow && !useOpeningDm) {
       const alreadyFollows = await getUserFollowStatus({
         context: accessToken,
         recipientId: commenterId,
@@ -766,7 +781,22 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     }
     let delivered = false;
     try {
-      if (useOpeningDm) {
+      if (automation.pdfMode) {
+        const sent = await processPdfRequest({
+          campaign: automation, context: accessToken, userId: commenterId,
+          eventId: `comment:${commentId}`, at: job.timestamp ?? Date.now(),
+          comment: { commentId, postId: mediaId },
+        });
+        if (!sent) {
+          if (rateLimit.reserved) await releaseDMSlot(instagramAccountId);
+          await releaseWorkspaceDMReservation(automation.workspaceId, usage.periodStart);
+          await prisma.dmLog.update({
+            where: { automationId_commentId: { automationId: automation.id, commentId } },
+            data: { status: "SKIPPED_DEDUP", dmDeliveryUnconfirmed: false },
+          });
+          continue;
+        }
+      } else if (useOpeningDm) {
         const openingText = renderMessageWithTracking({
           message: automation.openingDmMessage as string,
           commenterName,
@@ -1092,13 +1122,12 @@ async function sendFollowRecheckAck({
 async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   const { instagramAccountId, userId, payload, fallback } = job.data;
 
+  const pdfButton = payload.startsWith(PDF_BUTTON_PREFIX);
   const isFollowCheck = payload.startsWith("followcheck:");
-  if (!isFollowCheck && !payload.startsWith("reveal:")) return;
+  if (!pdfButton && !isFollowCheck && !payload.startsWith("reveal:")) return;
   // The opening DM's button appends ":open" to the payload; the follow
   // prompt's button does not. Automation ids are cuids and contain no colon.
-  const [automationId, marker] = payload
-    .slice(isFollowCheck ? "followcheck:".length : "reveal:".length)
-    .split(":");
+  const [, automationId, marker, pdfAction] = payload.split(":");
   const fromOpeningDm = marker === "open";
 
   const automation = await prisma.automation.findFirst({
@@ -1118,6 +1147,34 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     automation.instagramAccount.instagramId !== instagramAccountId ||
     !hasInstagramCredentials(automation.instagramAccount)
   ) {
+    return;
+  }
+
+  if (automation.pdfMode || pdfButton) {
+    if (!automation.pdfMode || fallback) return;
+    if (pdfButton) {
+      if (!marker || (pdfAction !== "follow" && pdfAction !== "open")) return;
+    } else {
+      // Honor buttons already sent by the previous worker, but never revive a
+      // read fallback or send without a logged opening in the messaging window.
+      const opening = await prisma.dmLog.findFirst({
+        where: {
+          automationId: automation.id, commenterId: userId, status: "SENT",
+          dmSentAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) },
+          NOT: { commentId: { startsWith: "reveal:" } },
+        },
+        select: { id: true },
+      });
+      if (!opening) return;
+    }
+    const context = await createInstagramContext(automation.instagramAccount, job.id);
+    await processPdfRequest({
+      campaign: automation, context, userId, eventId: `tap:${job.data.mid ?? job.id}`,
+      at: job.data.occurredAt ?? job.timestamp ?? Date.now(),
+      tap: pdfButton
+        ? { requestId: marker, follow: pdfAction === "follow" }
+        : { requestId: "legacy", follow: isFollowCheck && !fromOpeningDm, legacy: true },
+    });
     return;
   }
 
@@ -1429,6 +1486,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
  */
 async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
   const { instagramAccountId, userId, automationId, commenterName } = job.data;
+  if (job.data.pdfDelivery) return processPdfFollowUp(job.data);
 
   const automation = await prisma.automation.findFirst({
     where: { id: automationId, isActive: true, ...connectionScope(job.data) },
@@ -1437,6 +1495,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
 
   if (
     !automation ||
+    automation.pdfMode ||
     !automation.followUpEnabled ||
     !automation.followUpMessage?.trim() ||
     automation.instagramAccount.instagramId !== instagramAccountId ||
@@ -1456,7 +1515,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
   }
 
   try {
-    await sendDirectMessage({
+    const sent = await sendDirectMessage({
       context: accessToken,
       instagramAccountId: automation.instagramAccount.instagramId,
       userId: userId,
@@ -1465,6 +1524,12 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
         commenterName: commenterName ?? null,
       }),
     });
+    if (automation.instagramAccount.username?.toLowerCase() === BTTB_INSTAGRAM) {
+      await prisma.pdfOutbound.createMany({
+        data: { instagramAccountId: automation.instagramAccountId, messageId: sent.message_id },
+        skipDuplicates: true,
+      });
+    }
   } catch (error) {
     console.log(
       "[DM Worker] Failed to send follow-up message:",
@@ -1475,7 +1540,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
 
 /**
  * Welcome campaigns without a link (BTTB fork): the follow-up goes out only
- * when the person writes back, about 30 seconds later, once per person.
+ * immediately when the person writes back, once per person.
  * Returns the campaigns this sender is already talking to, so a reply is not
  * answered with the welcome again.
  */
@@ -1524,7 +1589,7 @@ async function handleWelcomeReply(data: ProcessMessageJob): Promise<Set<string>>
         commenterName: null,
       },
       {
-        delay: Math.max(30000, (automation.followUpDelayMinutes ?? 0) * 60000),
+        delay: (automation.followUpDelayMinutes ?? 0) * 60_000,
         jobId: "followup_reply_" + automation.id + "_" + data.senderId,
       }
     );
@@ -1542,8 +1607,6 @@ async function handleWelcomeReply(data: ProcessMessageJob): Promise<Set<string>>
  */
 async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
-  const inConversation = await handleWelcomeReply(job.data);
-
   const automations = await prisma.automation.findMany({
     where: {
       ...connectionScope(job.data),
@@ -1561,6 +1624,17 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
     },
     orderBy: { createdAt: "asc" },
   });
+
+  const campaignRequestIds = new Set(automations.filter((automation) =>
+    automation.keywords.some(
+      (word) => word.toLowerCase() === messageText.toLowerCase(),
+    ),
+  ).map((automation) => automation.id));
+  if (await processPdfResponse(job.data, campaignRequestIds)) return;
+  const inConversation = messageText || job.data.pdfMessage
+    ? await handleWelcomeReply(job.data)
+    : new Set<string>();
+  if (!messageText) return;
 
   const dedupeId = `dm:${messageId}`;
 
@@ -1650,6 +1724,21 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
           errorMessage: "Failed to decrypt Instagram access token",
         },
       });
+      continue;
+    }
+
+    if (automation.pdfMode) {
+      const sent = await processPdfRequest({
+        campaign: automation, context: accessToken, userId: senderId,
+        eventId: dedupeId, at: job.timestamp ?? Date.now(),
+      });
+      if (sent) {
+        await prisma.dmLog.upsert({
+          where: { automationId_commentId: { automationId: automation.id, commentId: dedupeId } },
+          create: { ...logBase, status: "SENT", dmSentAt: new Date() },
+          update: { status: "SENT", dmSentAt: new Date() },
+        });
+      }
       continue;
     }
 

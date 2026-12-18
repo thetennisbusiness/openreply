@@ -5,15 +5,18 @@ import type { InstagramContext, ZernioContext } from "./context";
 export async function getUserFollowStatus({
   context,
   recipientId,
+  signal,
 }: {
   context: InstagramContext;
   recipientId: string;
+  signal?: AbortSignal;
 }): Promise<boolean | null> {
   if (context.provider === "META")
-    return meta.getUserFollowStatus(context, recipientId);
+    return meta.getUserFollowStatus(context, recipientId, signal);
   try {
     const result = await zernioRequest<{ isFollower: boolean | null }>({
       apiKey: context.apiKey,
+      signal,
       path: `/accounts/${encodeURIComponent(context.accountId)}/follow-status/${encodeURIComponent(recipientId)}?refresh=true`,
     });
     return typeof result.isFollower === "boolean" ? result.isFollower : null;

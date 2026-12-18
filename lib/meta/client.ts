@@ -311,7 +311,8 @@ export async function sendDirectMessageWithButton(
  */
 export async function getUserFollowStatus(
   auth: MetaAuth,
-  recipientId: string
+  recipientId: string,
+  signal?: AbortSignal
 ): Promise<boolean | null> {
   const accessToken = tokenOf(auth);
   const url = new URL(`${instagramGraphBase(auth)}/${recipientId}`);
@@ -320,6 +321,7 @@ export async function getUserFollowStatus(
   try {
     const response = await fetch(url.toString(), {
       method: "GET",
+      signal,
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!response.ok) return null;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
+import { BTTB_INSTAGRAM, standardPdfCopy } from "@/lib/campaigns/pdf-copy";
 import {
   calculateCtr,
   CLICK_ROW_SELECT,
@@ -24,8 +25,15 @@ import {
 // immediately), so never cache it at the route or CDN layer.
 export const dynamic = "force-dynamic";
 
+const pdfFields = {
+  pdfResourceName: z.string().trim().min(1).max(140).optional(),
+  pdfBenefit: z.string().trim().min(1).max(200).optional(),
+  pdfQuestion: z.string().trim().min(1).max(200).optional(),
+};
+
 const createAutomationSchema = z
   .object({
+    ...pdfFields,
     name: z.string().min(1).max(100),
     goal: z.string().min(1).max(120).optional().nullable(),
     instagramAccountId: z.string().min(1).optional().nullable(),
@@ -74,7 +82,7 @@ const createAutomationSchema = z
   })
   // A campaign must target a specific post, any post, or the next reel.
   .refine(
-    (d) => d.matchAnyPost || d.pendingNextReel || Boolean(d.postId),
+    (d) => !d.isActive || d.matchAnyPost || d.pendingNextReel || Boolean(d.postId),
     { message: "Choose which post(s) trigger the campaign", path: ["postId"] }
   )
   // And it must match either specific words or any word.
@@ -92,6 +100,7 @@ const createAutomationSchema = z
   );
 
 const updateAutomationSchema = z.object({
+  ...pdfFields,
   name: z.string().min(1).max(100).optional(),
   goal: z.string().min(1).max(120).optional().nullable(),
   instagramAccountId: z.string().min(1).optional(),
@@ -354,6 +363,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const isPdf = instagramAccount.username?.toLowerCase() === BTTB_INSTAGRAM &&
+    Boolean(parsed.data.trackedDestinationUrl);
+  const { pdfResourceName, pdfBenefit, pdfQuestion } = parsed.data;
+  if (isPdf && (
+    !pdfResourceName || !pdfBenefit || !pdfQuestion || parsed.data.matchAnyWord ||
+    parsed.data.secondaryDestinationUrl || !parsed.data.linkButtonLabel
+  )) {
+    return NextResponse.json({
+      success: false,
+      error: "A BTTB PDF needs a keyword, resource name, benefit, follow-up question, and one PDF link with a button label.",
+    }, { status: 400 });
+  }
+
   const linkCreates = buildInitialCampaignLinks({
     workspaceId,
     primaryUrl: parsed.data.trackedDestinationUrl,
@@ -417,9 +439,20 @@ export async function POST(request: NextRequest) {
       publicReplyMessage: parsed.data.publicReplyEnabled
         ? publicReplyList[0] ?? parsed.data.publicReplyMessage ?? null
         : null,
-      facebookMessage: parsed.data.facebookMessage?.trim() || null,
-      isActive: parsed.data.isActive,
       wholeWordMatch: parsed.data.wholeWordMatch,
+      facebookMessage: parsed.data.facebookMessage?.trim() || null,
+      ...(isPdf && pdfResourceName && pdfBenefit && pdfQuestion ? {
+        ...standardPdfCopy({
+          keyword: parsed.data.keywords[0],
+          resourceName: pdfResourceName,
+          benefit: pdfBenefit,
+          question: pdfQuestion,
+        }),
+        pdfMode: "STANDARD" as const,
+        pdfResourceName, pdfBenefit, pdfQuestion,
+        wholeWordMatch: true,
+      } : {}),
+      isActive: parsed.data.isActive,
       workspaceId,
       instagramAccountId: instagramAccount.id,
       reportShareSlug: generateReportShareSlug(),
@@ -480,6 +513,7 @@ export async function PATCH(request: NextRequest) {
 
   const existing = await prisma.automation.findFirst({
     where: { id: automationId, workspaceId },
+    include: { instagramAccount: { select: { username: true } } },
   });
 
   if (!existing) {
@@ -496,6 +530,7 @@ export async function PATCH(request: NextRequest) {
     ...automationData
   } = parsed.data;
 
+  let accountUsername: string | undefined = existing.instagramAccount?.username;
   // Moving a campaign to another account: it must be one of this workspace's.
   if (
     automationData.instagramAccountId !== undefined &&
@@ -503,7 +538,7 @@ export async function PATCH(request: NextRequest) {
   ) {
     const account = await prisma.instagramAccount.findFirst({
       where: { id: automationData.instagramAccountId, workspaceId },
-      select: { id: true },
+      select: { id: true, ...(existing.pdfMode || trackedDestinationUrl ? { username: true } : {}) },
     });
     if (!account) {
       return NextResponse.json(
@@ -511,6 +546,7 @@ export async function PATCH(request: NextRequest) {
         { status: 404 }
       );
     }
+    accountUsername = "username" in account ? account.username : undefined;
   }
 
   // Keep dependent fields consistent: any-word clears keywords; a disabled
@@ -549,13 +585,65 @@ export async function PATCH(request: NextRequest) {
     automationData.publicReplyMessage = null;
   }
 
+  const active = automationData.isActive ?? existing.isActive;
+  const post = automationData.postId === undefined ? existing.postId : automationData.postId;
+  const anyPost = automationData.matchAnyPost ?? existing.matchAnyPost;
+  const nextReel = automationData.pendingNextReel ?? existing.pendingNextReel;
+  const targetingChanged = automationData.isActive === true || automationData.postId !== undefined ||
+    automationData.matchAnyPost !== undefined || automationData.pendingNextReel !== undefined;
+  if (targetingChanged && active && !post && !anyPost && !nextReel) {
+    return NextResponse.json({
+      success: false, error: "Choose which post triggers the campaign before activating it.",
+    }, { status: 400 });
+  }
+
+  const pdfMode = existing.pdfMode ?? (
+    accountUsername?.toLowerCase() === BTTB_INSTAGRAM && trackedDestinationUrl ? "STANDARD" : null
+  );
+  if (pdfMode && (accountUsername?.toLowerCase() !== BTTB_INSTAGRAM ||
+    trackedDestinationUrl === "" || trackedDestinationUrl === null ||
+    secondaryDestinationUrl || (automationData.matchAnyWord ?? existing.matchAnyWord) ||
+    !(automationData.keywords ?? existing.keywords).length)) {
+    return NextResponse.json({
+      success: false, error: "A BTTB PDF campaign needs one PDF link and a keyword on the BTTB account.",
+    }, { status: 400 });
+  }
+
+  const data = { ...automationData, pdfMode };
+  if (pdfMode === "STANDARD") {
+    const pdfResourceName = automationData.pdfResourceName ?? existing.pdfResourceName;
+    const pdfBenefit = automationData.pdfBenefit ?? existing.pdfBenefit;
+    const pdfQuestion = automationData.pdfQuestion ?? existing.pdfQuestion;
+    if (!pdfResourceName || !pdfBenefit || !pdfQuestion) {
+      return NextResponse.json({
+        success: false, error: "Enter the PDF name, benefit, and follow-up question.",
+      }, { status: 400 });
+    }
+    Object.assign(data, standardPdfCopy({
+      keyword: (automationData.keywords ?? existing.keywords)[0],
+      resourceName: pdfResourceName,
+      benefit: pdfBenefit,
+      question: pdfQuestion,
+    }), { pdfResourceName, pdfBenefit, pdfQuestion, wholeWordMatch: true });
+  } else if (pdfMode) {
+    // Approved REPLY/WEBSITE copy is fixed. The trigger and PDF link can be edited.
+    const fixedCopy = [
+      "dmMessage", "openingDmEnabled", "openingDmMessage", "openingDmButtonLabel",
+      "requireFollow", "followPromptMessage", "followPromptButtonLabel", "followUpEnabled",
+      "followUpMessage", "followUpDelayMinutes", "publicReplyEnabled", "publicReplyMessage",
+      "publicReplyMessages", "facebookMessage",
+    ] as const;
+    for (const field of fixedCopy) delete data[field];
+    data.wholeWordMatch = true;
+  }
+
   // One transaction, so a save never lands half applied. Updating the campaign
   // first locks its row, which makes a second save of the same campaign wait
   // for this one before it reads the links.
   const updated = await prisma.$transaction(async (tx) => {
     const campaign = await tx.automation.update({
       where: { id: automationId },
-      data: automationData,
+      data,
     });
 
     await syncCampaignLinks(tx, {

@@ -20,3 +20,26 @@ This fork runs the @behindthetennisbusiness Instagram DMs.
 ## Rules
 - Never commit secrets (.env files stay out of GitHub).
 - Every code change: type check and tests (dm-worker, contacts-activity) pass before committing.
+
+## BTTB PDF delivery (approved December 17, 2026)
+
+For BTTB, adding a resource link in the campaign builder uses the PDF template.
+Enter its keyword, resource name, short benefit, follow-up question, link and
+button label. New PDF campaigns save paused. Bulk imports can provide the same
+fields. REPLY and WEBSITE have their approved campaign copy. AN-02 remains
+paused and has no automatic or specific Reel target.
+
+The worker confirms a follow before delivering any PDF, records the first
+delivery for each Instagram recipient and campaign, and rotates the four
+return messages across resources. A second comment after delivery can resend
+the link, and repeat resends for the same campaign are grouped for three
+minutes. A fresh follow confirmation tap starts a single 10-second verification
+window. Every distinct resource can schedule one follow-up, due after 10
+minutes. Incoming DMs and manual outbound replies suppress that follow-up.
+HELLO's thank-you is queued with no delay.
+
+For private review in Neon, use `PdfMessage` rows whose `automationId` is set.
+`userId` is the Instagram-scoped account ID, `occurredAt` is the time of the
+response, and `responseText` and `domain` hold the response and recognized
+website. WEBSITE accepts .com, .org, .co, .net, .io, .us, and .tennis hosts,
+including links to Instagram profiles. Treat these records as private.

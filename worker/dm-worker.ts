@@ -1,4 +1,5 @@
 import { createDMWorker } from "@/lib/queue/dm-worker";
+import { recoverPdfFollowUps } from "@/lib/queue/pdf-delivery";
 import { recordWorkerHeartbeat } from "@/lib/ops/worker-health";
 import { reconcileComments } from "@/lib/polling/comment-reconciler";
 import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
@@ -31,6 +32,11 @@ async function heartbeat() {
 void heartbeat();
 const heartbeatTimer = setInterval(() => void heartbeat(), HEARTBEAT_INTERVAL_MS);
 
+const pdfRecoveryTimer = setInterval(() => {
+  void recoverPdfFollowUps().catch((error) => console.error("[DM Worker] PDF follow-up recovery failed", error));
+}, 15_000);
+pdfRecoveryTimer.unref();
+
 async function poll() {
   try {
     const attached = await attachPendingNextReels();
@@ -52,6 +58,7 @@ async function shutdown(signal: string) {
   console.log(`[DM Worker] ${signal} received, closing worker`);
   clearInterval(heartbeatTimer);
   clearInterval(pollTimer);
+  clearInterval(pdfRecoveryTimer);
   await worker.close();
   process.exit(0);
 }

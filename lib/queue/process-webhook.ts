@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db/client';
 import { getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME } from '@/lib/queue/client';
-import { parseCommentEvents, parseMessageEvents, parsePostbackEvents, parseReadEvents } from '@/lib/meta/webhook';
+import { parseCommentEvents, parseConversationEvents, parseMessageEvents, parsePostbackEvents, parseReadEvents } from '@/lib/meta/webhook';
+import { BTTB_INSTAGRAM } from "@/lib/campaigns/pdf-copy";
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
 
 const OPENING_DM_READ_FALLBACK_DELAY_MS = 5 * 60 * 1000;
@@ -12,7 +13,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
   if (incoming.object !== 'instagram' || !Array.isArray(incoming.entry)) return;
   const accounts = await prisma.instagramAccount.findMany({
     where: { instagramId: { in: incoming.entry.map(e => e.id) }, provider, ...(workspaceId ? { workspaceId } : {}) },
-    select: { id: true, instagramId: true, workspaceId: true },
+    select: { id: true, instagramId: true, workspaceId: true, username: true },
   });
   const accountMap = new Map(accounts.map(a => [a.instagramId, a]));
   const allowed = new Set(accountMap.keys());
@@ -35,6 +36,24 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
       payload as Parameters<typeof parseCommentEvents>[0]
     );
     const queue = getDMQueue();
+
+    // Persist conversation activity before queuing jobs. A follow-up can see
+    // a reply even if the worker hasn't processed its message job yet.
+    const pdfEvents = parseConversationEvents(payload).filter(
+      (event) => accountMap.get(event.instagramAccountId)?.username?.toLowerCase() === BTTB_INSTAGRAM,
+    );
+    if (pdfEvents.length > 0) {
+      await prisma.pdfMessage.createMany({
+        data: pdfEvents.map((event) => ({
+          instagramAccountId: accountMap.get(event.instagramAccountId)!.id,
+          messageId: event.messageId,
+          userId: event.senderId,
+          occurredAt: new Date(event.occurredAt),
+          isEcho: event.isEcho,
+        })),
+        skipDuplicates: true,
+      });
+    }
 
     for (const event of commentEvents) {
       const account = accountMap.get(event.instagramAccountId);
@@ -80,6 +99,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
           userId: event.userId,
           payload: event.payload,
           mid: event.mid,
+          occurredAt: event.occurredAt,
         },
         {
           // BullMQ forbids ":" in custom job ids, and the payload is
@@ -92,9 +112,12 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
     }
 
     // Inbound DMs → keyword-triggered autoreply.
-    const messageEvents = parseMessageEvents(
-      payload as Parameters<typeof parseMessageEvents>[0]
-    );
+    const messageEvents = [
+      ...parseMessageEvents(payload).filter(
+        (event) => accountMap.get(event.instagramAccountId)?.username?.toLowerCase() !== BTTB_INSTAGRAM,
+      ),
+      ...pdfEvents.filter((event) => !event.isEcho).map((event) => ({ ...event, pdfMessage: true })),
+    ];
 
     for (const event of messageEvents) {
       const account = accountMap.get(event.instagramAccountId);
@@ -108,6 +131,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
           messageId: event.messageId,
           messageText: event.messageText,
           senderId: event.senderId,
+          ...("pdfMessage" in event ? { pdfMessage: true } : {}),
         },
         {
           // Message ids can contain characters BullMQ rejects in a job id (":"
@@ -143,6 +167,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
           automation: {
             isActive: true,
             openingDmEnabled: true,
+            pdfMode: null,
             instagramAccount: {
               instagramId: event.instagramAccountId,
             },

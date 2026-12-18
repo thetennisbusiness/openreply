@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { BTTB_INSTAGRAM, standardPdfCopy } from "@/lib/campaigns/pdf-copy";
 import { prisma } from "@/lib/db/client";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import { generateReportShareSlug } from "@/lib/reports/share";
@@ -18,6 +19,10 @@ const campaignSchema = z.object({
   goal: z.string().max(120).optional().nullable(),
   publicReplyMessage: z.string().max(1000).optional().nullable(),
   trackedUrl: z.string().optional().nullable(),
+  pdfResourceName: z.string().trim().min(1).max(140).optional(),
+  pdfBenefit: z.string().trim().min(1).max(200).optional(),
+  pdfQuestion: z.string().trim().min(1).max(200).optional(),
+  linkButtonLabel: z.string().trim().min(1).max(20).optional(),
   wholeWordMatch: z.boolean().optional().default(true),
   isActive: z.boolean().optional().default(true),
 });
@@ -83,6 +88,12 @@ export async function POST(request: NextRequest) {
       campaign.trackedUrl && /^https?:\/\//i.test(campaign.trackedUrl)
         ? campaign.trackedUrl
         : null;
+    const isPdf = account.username?.toLowerCase() === BTTB_INSTAGRAM && Boolean(validTrackedUrl);
+    const { pdfResourceName, pdfBenefit, pdfQuestion, linkButtonLabel } = campaign;
+    if (isPdf && (!pdfResourceName || !pdfBenefit || !pdfQuestion || !linkButtonLabel)) {
+      skipped.push({ row, reason: "BTTB PDFs require a resource name, benefit, follow-up question, and button label" });
+      continue;
+    }
     const name =
       (campaign.name ?? "").trim().slice(0, 100) ||
       `Imported: ${campaign.keywords[0]}`;
@@ -100,6 +111,13 @@ export async function POST(request: NextRequest) {
         publicReplyMessage: publicReply ? publicReply.slice(0, 1000) : null,
         isActive: campaign.isActive,
         wholeWordMatch: campaign.wholeWordMatch,
+        ...(isPdf && pdfResourceName && pdfBenefit && pdfQuestion ? {
+          ...standardPdfCopy({ keyword: campaign.keywords[0], resourceName: pdfResourceName, benefit: pdfBenefit, question: pdfQuestion }),
+          pdfMode: "STANDARD" as const,
+          pdfResourceName, pdfBenefit, pdfQuestion, linkButtonLabel,
+          wholeWordMatch: true,
+          isActive: false,
+        } : {}),
         workspaceId: context.workspaceId,
         instagramAccountId: account.id,
         reportShareSlug: generateReportShareSlug(),

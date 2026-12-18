@@ -72,6 +72,7 @@ interface WebhookEntry {
     };
   }>;
   messaging?: Array<{
+    timestamp?: number;
     sender?: { id?: string };
     recipient?: { id?: string };
     postback?: { mid?: string; title?: string; payload?: string };
@@ -80,6 +81,7 @@ interface WebhookEntry {
       mid?: string;
       text?: string;
       is_echo?: boolean;
+      quick_reply?: { payload?: string };
       is_deleted?: boolean;
       is_unsupported?: boolean;
       attachments?: Array<{ type?: string }>;
@@ -99,6 +101,7 @@ export interface WebhookPostbackEvent {
   userId: string;
   payload: string;
   mid?: string;
+  occurredAt?: number;
 }
 
 export interface WebhookReadEvent {
@@ -187,6 +190,7 @@ export function parsePostbackEvents(
         userId,
         payload: postbackPayload,
         mid: messaging.postback?.mid,
+        ...(messaging.timestamp ? { occurredAt: messaging.timestamp } : {}),
       });
     }
   }
@@ -237,6 +241,32 @@ export function parseMessageEvents(
     }
   }
 
+  return events;
+}
+
+// PDF follow-ups also depend on attachments and manual outbound messages.
+export function parseConversationEvents(payload: WebhookPayload) {
+  const events: Array<WebhookMessageEvent & { occurredAt: number; isEcho: boolean }> = [];
+  if (payload.object !== "instagram") return events;
+
+  for (const entry of payload.entry ?? []) {
+    for (const { sender, recipient, message, timestamp, postback } of entry.messaging ?? []) {
+      if (!message?.mid || message.is_deleted || !entry.id || postback || message.quick_reply) continue;
+      const isEcho = message.is_echo === true || sender?.id === entry.id;
+      const userId = isEcho ? recipient?.id : sender?.id;
+      if (!userId || userId === entry.id) continue;
+      events.push({
+        instagramAccountId: entry.id,
+        messageId: message.mid,
+        senderId: userId,
+        messageText: message.text?.trim() ?? "",
+        isEcho,
+        occurredAt: typeof timestamp === "number" && Number.isFinite(timestamp)
+          ? timestamp
+          : Date.now(),
+      });
+    }
+  }
   return events;
 }
 

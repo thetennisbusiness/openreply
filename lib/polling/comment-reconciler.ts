@@ -79,6 +79,7 @@ export async function reconcileComments(): Promise<void> {
       keywords: true,
       wholeWordMatch: true,
       publicReplyEnabled: true,
+      pdfMode: true,
       workspaceId: true,
       instagramAccount: {
         select: {
@@ -131,6 +132,7 @@ async function sweepCampaign({
     keywords: string[];
     wholeWordMatch: boolean;
     publicReplyEnabled: boolean;
+    pdfMode: string | null;
     instagramAccount: {
       id: string;
       instagramId: string;
@@ -252,6 +254,7 @@ async function sweepCampaign({
     });
     const handledSet = new Set(logs.filter((log) => {
       const dmStopped = log.status === "SENT" || log.status === "SKIPPED_PLAN_LIMIT" ||
+        (automation.pdfMode && log.status === "SKIPPED_DEDUP") ||
         log.dmDeliveryUnconfirmed || log.attempts >= MAX_COMMENT_SEND_ATTEMPTS ||
         (log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage));
       const replyStopped = !automation.publicReplyEnabled ||

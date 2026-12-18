@@ -49,6 +49,7 @@ export interface ProcessPostbackJob {
   userId: string;
   payload: string;
   mid?: string;
+  occurredAt?: number;
   fallback?: boolean;
   // Set on the delayed second pass of a follow-gate check. Instagram does not
   // report a brand-new follow immediately, so the first `false` is re-checked
@@ -68,6 +69,7 @@ export interface ProcessFollowUpJob {
   userId: string;
   automationId: string;
   commenterName?: string | null;
+  pdfDelivery?: boolean;
 }
 
 // An inbound DM from a user. Campaigns with `dmTriggerEnabled` whose keywords
@@ -78,6 +80,7 @@ export interface ProcessMessageJob {
   messageId: string;
   messageText: string;
   senderId: string;
+  pdfMessage?: boolean;
 }
 
 export type DmQueueJob =

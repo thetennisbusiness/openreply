@@ -165,6 +165,10 @@ model InstagramAccount {
   linkClicks  LinkClick[]
   followerSnapshots FollowerSnapshot[]
 
+  pdfRecipients    PdfRecipient[]
+  pdfMessages      PdfMessage[]
+  pdfOutbound      PdfOutbound[]
+
   @@index([workspaceId])
 }
 
@@ -194,6 +198,11 @@ model Automation {
   instagramAccountId String
 
   name           String
+  pdfMode        PdfMode?
+  pdfPublicReplyCursor Int @default(0)
+  pdfResourceName String?
+  pdfBenefit      String?
+  pdfQuestion     String?
   goal           String?
   postId         String?
   postUrl        String?
@@ -235,6 +244,8 @@ model Automation {
   workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
   dmLogs           DmLog[]
+  pdfDeliveries    PdfDelivery[]
+  pdfMessages      PdfMessage[]
   trackedLinks     TrackedLink[]
   linkClicks       LinkClick[]
 
@@ -447,4 +458,73 @@ model ZernioConnection {
 model PostbackDelivery {
   id String @id
   createdAt DateTime @default(now())
+}
+
+
+enum PdfMode {
+  STANDARD
+  REPLY
+  WEBSITE
+}
+
+model PdfRecipient {
+  instagramAccountId String
+  userId             String
+  returnCount        Int @default(0)
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  deliveries       PdfDelivery[]
+
+  @@id([instagramAccountId, userId])
+}
+
+model PdfDelivery {
+  automationId       String
+  instagramAccountId String
+  userId             String
+  resourceKey        String
+  // The button identifies the pending request; old taps cannot start a resend.
+  requestId          String?
+  requestedAt        DateTime?
+  firstDeliveredAt   DateTime?
+  lastDeliveredAt    DateTime?
+  lastResentAt       DateTime?
+  followUpAt         DateTime?
+  followUpSentAt     DateTime?
+  thankedAt          DateTime?
+
+  recipient  PdfRecipient @relation(fields: [instagramAccountId, userId], references: [instagramAccountId, userId], onDelete: Cascade)
+  automation Automation   @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@id([automationId, userId])
+  @@index([instagramAccountId, userId, lastDeliveredAt])
+  @@index([followUpAt])
+}
+
+model PdfMessage {
+  instagramAccountId String
+  messageId          String
+  userId             String
+  occurredAt         DateTime
+  isEcho             Boolean
+  automationId       String?
+  responseText       String?
+  domain             String?
+  processedAt        DateTime?
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  automation       Automation?      @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@id([instagramAccountId, messageId])
+  @@index([instagramAccountId, userId, occurredAt])
+  @@index([automationId, occurredAt])
+}
+
+model PdfOutbound {
+  instagramAccountId String
+  messageId          String
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+
+  @@id([instagramAccountId, messageId])
 }
